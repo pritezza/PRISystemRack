@@ -256,7 +256,6 @@ private:
     };
     LoadingOverlay loadingOverlay;
     void updateLoadingOverlay();
-    juce::Viewport viewport;
     ChainView chainView;
 
     std::vector<std::unique_ptr<RackChip>> rackChips;

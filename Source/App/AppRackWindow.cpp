@@ -38,7 +38,7 @@ AppRackComponent::AppRackComponent (AppRack& rackToUse, std::function<void (int)
     : rack (rackToUse),
       deleteRequested (std::move (onDeleteRequested)),
       controller (rackToUse.getChain(), [this] { return rack.getName(); },
-                  [this] { viewport.setViewPosition (0, chainView.getHeight()); }),
+                  [this] { chainView.scrollToEnd(); }),
       chainView (rackToUse, controller.callbacks())
 {
     for (auto* label : { &nameLabel, &targetsLabel })
@@ -95,9 +95,7 @@ AppRackComponent::AppRackComponent (AppRack& rackToUse, std::function<void (int)
     nameEditor.setFont (juce::FontOptions (Theme::bodySize));
     nameEditor.applyFontToAllText (juce::FontOptions (Theme::bodySize)); // すでに入っている文字にも当てる
 
-    viewport.setViewedComponent (&chainView, false);
-    viewport.setScrollBarsShown (true, false);
-    addAndMakeVisible (viewport);
+    addAndMakeVisible (chainView); // 入りきらないときは、ChainView の中でプラグインの行の部分だけがスクロールする
 
     rack.addChangeListener (this);
     syncFromRack();
@@ -240,7 +238,7 @@ void AppRackComponent::paint (juce::Graphics& g)
     g.setColour (Theme::panel);
     g.fillRoundedRectangle (captureStatus.getBounds().getUnion (outputStatus.getBounds()).expanded (8, 4).toFloat(), 8.0f);
     g.setColour (Theme::divider);
-    g.fillRect (0, viewport.getY() - 2, getWidth(), 2);
+    g.fillRect (0, chainView.getY() - 2, getWidth(), 2);
 }
 
 void AppRackComponent::resized()
@@ -281,9 +279,7 @@ void AppRackComponent::resized()
     outputStatus.setBounds (header.removeFromTop (outputStatusHeight).reduced (8, 0));
 
     area.removeFromTop (2);
-    viewport.setBounds (area);
-    chainView.setMinimumHeight (viewport.getHeight());
-    chainView.setSize (viewport.getMaximumVisibleWidth(), chainView.getHeight());
+    chainView.setBounds (area);
 }
 
 //==============================================================================

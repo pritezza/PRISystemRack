@@ -38,7 +38,6 @@ private:
     juce::TextButton bypassButton, deleteButton, chooseAppsButton;
     std::vector<std::unique_ptr<juce::TextButton>> targetChips;
     juce::Label captureStatus, outputStatus;
-    juce::Viewport viewport;
     ChainView chainView;
     int timerTicks = 0;
 

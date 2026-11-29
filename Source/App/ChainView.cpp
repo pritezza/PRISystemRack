@@ -856,6 +856,22 @@ private:
 };
 
 //==============================================================================
+// プラグインの行と「＋ プラグインを追加」を載せる部分（listViewport の中でスクロールする）。描画は ChainView が行う
+class ChainView::ListArea final : public juce::Component
+{
+public:
+    explicit ListArea (ChainView& ownerToUse) : owner (ownerToUse) {}
+
+    void paint (juce::Graphics& g) override { owner.paintList (g); }
+    void paintOverChildren (juce::Graphics& g) override { owner.paintListOver (g); }
+
+private:
+    ChainView& owner;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ListArea)
+};
+
+//==============================================================================
 ChainView::ChainView (RackModel& modelToUse, Callbacks callbacksToUse)
     : model (modelToUse), chain (modelToUse.getChain()), callbacks (std::move (callbacksToUse))
 {
@@ -863,6 +879,14 @@ ChainView::ChainView (RackModel& modelToUse, Callbacks callbacksToUse)
     outputSection = std::make_unique<GainSection> (model, false);
     addAndMakeVisible (*inputSection);
     addAndMakeVisible (*outputSection);
+
+    listArea = std::make_unique<ListArea> (*this);
+    listViewport.setViewedComponent (listArea.get(), false);
+    listViewport.setScrollBarsShown (true, false);
+    // スクロールバーは右の余白（padX）の中に収め、行の部分の幅を減らさない（行の幅と矢印の中心を入力・出力の欄にそろえるため）
+    listViewport.setScrollBarThickness (padX - 4);
+    listViewport.getVerticalScrollBar().addListener (this);
+    addAndMakeVisible (listViewport);
 
     // インテグレーテッドのラウドネスは、入力と出力のどちらでリセットしても両方をリセットする（同じ区間で比べられるように）
     for (auto* section : { inputSection.get(), outputSection.get() })
@@ -877,7 +901,7 @@ ChainView::ChainView (RackModel& modelToUse, Callbacks callbacksToUse)
     addButton.setColour (juce::TextButton::textColourOffId, Theme::accent);
     addButton.setColour (juce::ComboBox::outlineColourId, Theme::accent);
     addButton.onClick = [this] { callbacks.addPlugin(); };
-    addAndMakeVisible (addButton);
+    listArea->addAndMakeVisible (addButton);
 
     // ラック（RackEngine / AppRack）がチェーンの変更もそのまま知らせてくるので、ラックの知らせだけを聞く（チェーンも聞くと作り直しが 2 回になる）
     model.getModelBroadcaster().addChangeListener (this);
@@ -890,6 +914,12 @@ ChainView::~ChainView()
 {
     stopTimer();
     model.getModelBroadcaster().removeChangeListener (this);
+    listViewport.getVerticalScrollBar().removeListener (this);
+}
+
+void ChainView::scrollBarMoved (juce::ScrollBar*, double)
+{
+    repaint(); // 行の部分の上下の境目の影（スクロールできる側にだけ出す）
 }
 
 void ChainView::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -920,7 +950,7 @@ void ChainView::syncRows()
         else
         {
             ordered.push_back (std::make_unique<PluginRow> (*this, plugin->id));
-            addAndMakeVisible (*ordered.back());
+            listArea->addAndMakeVisible (*ordered.back());
         }
     }
     rows = std::move (ordered);
@@ -935,9 +965,12 @@ void ChainView::syncRows()
     addButton.setTooltip (chain.isFull() ? PluginChain::describeFull() : juce::String());
     inputSection->refresh();
     outputSection->refresh();
-    updateHeight();
     resized();
     repaint();
+    listArea->repaint();
+
+    if (std::exchange (pendingScrollToEnd, false))
+        listViewport.setViewPosition (0, listArea->getHeight());
 }
 
 void ChainView::setPeakHoldEnabled (bool enabled)
@@ -965,17 +998,16 @@ void ChainView::setSectionMeterChangedCallback (std::function<void()> callback)
     GainSection::onKindChanged = std::move (callback);
 }
 
-void ChainView::setMinimumHeight (int height)
+void ChainView::scrollToEnd()
 {
-    minimumHeight = height;
-    updateHeight();
-}
+    // 追加の知らせ（チェーン → ラック → この画面）がまだ届いておらず、行が増えていなければ、行を更新したあとでスクロールする
+    if (rows.size() != chain.getPlugins().size())
+    {
+        pendingScrollToEnd = true;
+        return;
+    }
 
-void ChainView::updateHeight()
-{
-    const int height = juce::jmax (minimumHeight, contentHeight());
-    if (height != getHeight())
-        setSize (getWidth(), height);
+    listViewport.setViewPosition (0, listArea->getHeight());
 }
 
 void ChainView::updateMeters()
@@ -1025,39 +1057,35 @@ int ChainView::getMeterFramesPerSecond()
 }
 
 //==============================================================================
-int ChainView::inputTop() const
-{
-    return padTop;
-}
-
+// ここからの縦の位置は、行の部分（ListArea）の座標。上端が入力の欄の下端にあたる
 int ChainView::addTop() const
 {
-    return inputTop() + sectionHeight + (int) rows.size() * (arrowHeight + rowHeight) + addGap;
+    return (int) rows.size() * (arrowHeight + rowHeight) + addGap;
 }
 
-int ChainView::outputTop() const
+int ChainView::listContentHeight() const
 {
-    return addTop() + addHeight + outputArrowHeight;
-}
-
-int ChainView::outputHeight() const
-{
-    return sectionHeight;
+    return addTop() + addHeight + outputArrowHeight; // 下端が出力の欄の上端にあたる
 }
 
 int ChainView::slotTop (int index) const
 {
-    return inputTop() + sectionHeight + arrowHeight + index * (rowHeight + arrowHeight);
+    return arrowHeight + index * (rowHeight + arrowHeight);
 }
 
 juce::Rectangle<int> ChainView::rowBounds (int index) const
 {
-    return { padX, slotTop (index), getWidth() - padX * 2, rowHeight };
+    return { padX, slotTop (index), listArea->getWidth() - padX * 2, rowHeight };
 }
 
-int ChainView::contentHeight() const
+int ChainView::toListY (juce::Point<int> pointInThis) const
 {
-    return outputTop() + outputHeight() + padBottom;
+    return listArea->getLocalPoint (this, pointInThis).y;
+}
+
+bool ChainView::isListScrollable() const
+{
+    return listArea->getHeight() > listViewport.getHeight();
 }
 
 int ChainView::dropLineY (int insertIndex) const
@@ -1082,32 +1110,43 @@ int ChainView::insertIndexAt (int centreY) const
 
 void ChainView::resized()
 {
-    // 中身の高さに合わせる（setSize からもう一度ここに来る）
-    if (const int height = juce::jmax (minimumHeight, contentHeight()); height != getHeight())
-    {
-        setSize (getWidth(), height);
-        return;
-    }
-
+    // 上から 入力の欄 → 行の部分 → 出力の欄。行の部分は中身の高さにするが、出力の欄が下にはみ出すなら
+    // 入りきる高さに縮めてスクロールさせる（出力の欄を行より優先して見せる）
     const int width = getWidth() - padX * 2;
-    inputSection->setBounds (padX, inputTop(), width, sectionHeight);
+    inputSection->setBounds (padX, padTop, width, sectionHeight);
+
+    const int listTop = padTop + sectionHeight;
+    const int contentHeight = listContentHeight();
+    const int available = juce::jmax (0, getHeight() - listTop - sectionHeight - padBottom);
+    const int listHeight = juce::jmin (contentHeight, available);
+    listViewport.setBounds (0, listTop, getWidth(), listHeight);
+
+    // 幅は常に全体の幅（スクロールバーが出ても右の余白に重なるだけで、行には掛からない）
+    listArea->setSize (getWidth(), contentHeight);
 
     for (size_t i = 0; i < rows.size(); ++i)
         if (rows[i].get() != draggingRow)
             rows[i]->setBounds (rowBounds ((int) i));
 
     const int addWidth = Theme::buttonWidth (addButton, 18);
-    addButton.setBounds ((getWidth() - addWidth) / 2, addTop(), addWidth, addHeight);
-    outputSection->setBounds (padX, outputTop(), width, outputHeight());
+    addButton.setBounds ((listArea->getWidth() - addWidth) / 2, addTop(), addWidth, addHeight);
+    outputSection->setBounds (padX, listTop + listHeight, width, sectionHeight);
 }
 
 void ChainView::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::rackBackground);
+}
 
-    const float centreX = (float) getWidth() * 0.5f;
+void ChainView::paintList (juce::Graphics& g)
+{
+    g.fillAll (Theme::rackBackground);
 
-    // 流れの矢印
+    const int listWidth = listArea->getWidth();
+    const float listBottom = (float) listArea->getHeight(); // 出力の欄の上端にあたる
+    const float centreX = (float) listWidth * 0.5f;
+
+    // 流れの矢印（先頭の行への矢印は、行の部分の上端 = 入力の欄の下端から）
     for (size_t i = 0; i < rows.size(); ++i)
     {
         const int top = slotTop ((int) i);
@@ -1115,14 +1154,14 @@ void ChainView::paint (juce::Graphics& g)
     }
     // 最後の行（行がなければ入力の欄）から「＋ プラグインを追加」までの線（矢印と同じ太さ・色。下の矢印へ流れがつながって見えるように）
     {
-        const int fromY = rows.empty() ? inputSection->getBottom() : rowBounds ((int) rows.size() - 1).getBottom();
+        const int fromY = rows.empty() ? 0 : rowBounds ((int) rows.size() - 1).getBottom();
         if (addButton.getY() > fromY)
         {
             g.setColour (Theme::arrow);
             g.drawLine (centreX, (float) fromY, centreX, (float) addButton.getY(), arrowThickness);
         }
     }
-    drawArrow (g, centreX, (float) addButton.getBottom(), (float) outputSection->getY());
+    drawArrow (g, centreX, (float) addButton.getBottom(), listBottom);
 
     // 出力の手前で合流するアプリ用ラック（メインのラックだけ）: 「＋ プラグインを追加」の横に名前の札を並べ、
     // それぞれの札から出力の欄へ矢印でつなぐ。まずボタンの左（出力の欄の見出しの位置から）に並べ、入りきらなくなったら
@@ -1133,7 +1172,7 @@ void ChainView::paint (juce::Graphics& g)
         const juce::FontOptions font (Theme::smallSize, juce::Font::bold);
         const auto pillArea = addButton.getBounds().toFloat().reduced (0.0f, 1.0f);
         const float regions[2][2] { { (float) padX + 16.0f, (float) addButton.getX() - 12.0f },                // ボタンの左
-                                    { (float) addButton.getRight() + 12.0f, (float) (getWidth() - padX - 16) } }; // ボタンの右
+                                    { (float) addButton.getRight() + 12.0f, (float) (listWidth - padX - 16) } }; // ボタンの右
         int region = 0;
         float x = regions[0][0];
         g.setFont (font);
@@ -1158,7 +1197,7 @@ void ChainView::paint (juce::Graphics& g)
             g.setColour (rack.bypassed ? Theme::subText : Theme::mergeText);
             g.drawText (rack.name, pill.reduced (8.0f, 0.0f), juce::Justification::centred, true);
 
-            drawArrow (g, pill.getCentreX(), pill.getBottom(), (float) outputSection->getY());
+            drawArrow (g, pill.getCentreX(), pill.getBottom(), listBottom);
             x += width + 8.0f;
         }
     }
@@ -1182,28 +1221,51 @@ void ChainView::paint (juce::Graphics& g)
 
 void ChainView::paintOverChildren (juce::Graphics& g)
 {
-    // ファイルのドロップ: 全体を水色の枠で囲み、入る位置に線を出す
+    // 行の部分がスクロールできるとき、隠れている行がある側の境目に影を落とす（入力・出力の欄の下に行が続いていることを示す）
+    if (isListScrollable())
+    {
+        const auto list = listViewport.getBounds();
+        const int position = listViewport.getViewPositionY();
+        constexpr int shadow = 8;
+        const auto dark = juce::Colours::black.withAlpha (0.45f);
+        if (position > 0)
+        {
+            g.setGradientFill (juce::ColourGradient::vertical (dark, (float) list.getY(), dark.withAlpha (0.0f), (float) (list.getY() + shadow)));
+            g.fillRect (list.withHeight (shadow));
+        }
+        if (position + list.getHeight() < listArea->getHeight())
+        {
+            g.setGradientFill (juce::ColourGradient::vertical (dark.withAlpha (0.0f), (float) (list.getBottom() - shadow), dark, (float) list.getBottom()));
+            g.fillRect (list.withTop (list.getBottom() - shadow));
+        }
+    }
+
+    // ファイルのドロップ: 全体を水色の枠で囲む（入る位置の線は paintListOver）
     if (fileDropIndex >= 0)
     {
         g.setColour (Theme::accent.withAlpha (0.6f));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (4.0f), 8.0f, 2.0f);
+    }
+}
 
-        const int y = dropLineY (fileDropIndex);
-        g.setColour (Theme::accent);
-        g.fillRoundedRectangle (juce::Rectangle<float> ((float) padX, (float) y - 2.0f, (float) (getWidth() - padX * 2), 4.0f), 2.0f);
-        return;
+void ChainView::paintListOver (juce::Graphics& g)
+{
+    int index = fileDropIndex;
+    if (index < 0)
+    {
+        if (draggingRow == nullptr || dropIndex < 0)
+            return;
+
+        // 動かさない位置（元の位置のすぐ上・すぐ下）には線を出さない
+        if (dropIndex == dragFromIndex || dropIndex == dragFromIndex + 1)
+            return;
+
+        index = dropIndex;
     }
 
-    if (draggingRow == nullptr || dropIndex < 0)
-        return;
-
-    // 動かさない位置（元の位置のすぐ上・すぐ下）には線を出さない
-    if (dropIndex == dragFromIndex || dropIndex == dragFromIndex + 1)
-        return;
-
-    const int y = dropLineY (dropIndex);
+    const int y = dropLineY (index);
     g.setColour (Theme::accent);
-    g.fillRoundedRectangle (juce::Rectangle<float> ((float) padX, (float) y - 2.0f, (float) (getWidth() - padX * 2), 4.0f), 2.0f);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) padX, (float) y - 2.0f, (float) (listArea->getWidth() - padX * 2), 4.0f), 2.0f);
 }
 
 //==============================================================================
@@ -1235,9 +1297,9 @@ void ChainView::fileDragEnter (const juce::StringArray& files, int x, int y)
     fileDragMove (files, x, y);
 }
 
-void ChainView::fileDragMove (const juce::StringArray&, int, int y)
+void ChainView::fileDragMove (const juce::StringArray&, int x, int y)
 {
-    const int index = insertIndexAt (y);
+    const int index = insertIndexAt (toListY ({ x, y }));
     if (index != fileDropIndex)
     {
         fileDropIndex = index;
@@ -1251,9 +1313,9 @@ void ChainView::fileDragExit (const juce::StringArray&)
     repaint();
 }
 
-void ChainView::filesDropped (const juce::StringArray& files, int, int y)
+void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    const int index = insertIndexAt (y);
+    const int index = insertIndexAt (toListY ({ x, y }));
     fileDropIndex = -1;
     repaint();
 
@@ -1289,19 +1351,18 @@ void ChainView::rowDragged (const juce::MouseEvent& eventInThis)
     if (draggingRow == nullptr || rows.empty())
         return;
 
-    // 行をマウスに合わせて動かす（少し右にずらして浮いて見せる）
+    // 行をマウスに合わせて動かす（少し右にずらして浮いて見せる）。位置は行の部分の座標
     const int top = juce::jlimit (slotTop (0) - rowHeight / 2, slotTop ((int) rows.size() - 1) + rowHeight / 2,
-                                  eventInThis.getPosition().y - dragOffsetY);
+                                  toListY (eventInThis.getPosition()) - dragOffsetY);
     draggingRow->setBounds (rowBounds (dragFromIndex).translated (12, 0).withY (top));
 
     // 行の中心がどの行より上にあるかで入る位置を決める
     dropIndex = insertIndexAt (top + rowHeight / 2);
 
-    if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
-    {
-        const auto position = viewport->getLocalPoint (this, eventInThis.getPosition());
-        viewport->autoScroll (position.x, position.y, 40, 14);
-    }
+    // 行の部分の端（入力・出力の欄の上も含む）に寄せたら、行の部分をスクロールする
+    // 横は中央として渡し、縦だけスクロールさせる（行の部分は右端がスクロールバーの下に隠れていて、横にも少しだけ動かせてしまうため）
+    const auto position = listViewport.getLocalPoint (this, eventInThis.getPosition());
+    listViewport.autoScroll (listViewport.getWidth() / 2, position.y, 40, 14);
 
     repaint();
 }

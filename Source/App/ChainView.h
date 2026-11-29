@@ -11,10 +11,12 @@
 // - ON/OFF で処理させるかを切り替える。行のダブルクリックか [画面] でプラグインの画面を開く
 // - ⋯ メニュー（行の右クリックでも出る）: 画面を開く、複製、プラグインを更新、別のプラグインに置き換える、削除
 //
-// 高さは中身に合わせて決まるので、Viewport に入れて使う（setMinimumHeight で表示領域の高さを渡す）。
+// 表示する場所いっぱいの大きさにして使う（外側でスクロールさせない）。入力の欄は上端、出力の欄は行の並びのすぐ下に置き、
+// 入りきらないときはプラグインの行と「＋ プラグインを追加」の部分（listViewport）だけをスクロールさせて、出力の欄を下端に残す。
 class ChainView final : public juce::Component,
                         public juce::FileDragAndDropTarget,
                         private juce::ChangeListener,
+                        private juce::ScrollBar::Listener,
                         private juce::Timer
 {
 public:
@@ -37,7 +39,8 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
-    void setMinimumHeight (int height);
+    // プラグインの行の部分をいちばん下（「＋ プラグインを追加」が見える位置）までスクロールする（プラグインを追加したあと）
+    void scrollToEnd();
     // 入力・出力の欄のメーターのピークホールド（すべての画面に共通。表示メニューで切り替える）
     static void setPeakHoldEnabled (bool enabled);
     static bool isPeakHoldEnabled();
@@ -62,8 +65,9 @@ public:
 
     class PluginRow;
     class GainSection;
+    class ListArea;
 
-    // PluginRow から呼ぶ
+    // PluginRow から呼ぶ（eventInThis はこの部品の座標）
     void rowDragStarted (PluginRow& row, const juce::MouseEvent& eventInRow);
     void rowDragged (const juce::MouseEvent& eventInThis);
     void rowDragEnded();
@@ -72,30 +76,45 @@ public:
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void scrollBarMoved (juce::ScrollBar*, double) override;
     void timerCallback() override; // メーターの更新（getMeterFramesPerSecond() 回/秒）
     void updateMeters();
     void syncRows();
-    void updateHeight();
+    void paintList (juce::Graphics&);     // 行の部分（ListArea）の背景・矢印・合流の札・ドラッグの影
+    void paintListOver (juce::Graphics&); // 行の部分の上に描く、入る位置の線
 
-    int contentHeight() const;
-    int inputTop() const;  // 入力の欄の上端
+    // 行の部分（ListArea）の座標。上端に入力の欄からの矢印、下端に出力の欄への矢印の分の余白がある
+    int listContentHeight() const;
     int addTop() const;    // 「＋ プラグインを追加」の上端
-    int outputTop() const; // 出力（合流）の欄の上端
-    int outputHeight() const; // 出力の欄の高さ
     int slotTop (int index) const; // index 番目の行の上端
     juce::Rectangle<int> rowBounds (int index) const;
     int dropLineY (int insertIndex) const;
     int insertIndexAt (int centreY) const; // この高さに置いたら何番目に入るか
+    int toListY (juce::Point<int> pointInThis) const; // この部品の座標を行の部分の縦の位置にする
+    bool isListScrollable() const;
 
     RackModel& model;
     PluginChain& chain;
     Callbacks callbacks;
     std::vector<RackModel::MergedRack> mergedRacks; // 出力の手前で合流するアプリ用ラック（「＋ プラグインを追加」の左に名前の札を並べ、出力の欄へ矢印でつなぐ）
 
+    // 行の部分だけを縦にスクロールさせる。行の部分はスクロールバーの太さだけ表示より広い（右の余白に重ねるため）ので、
+    // タッチやペンのドラッグ（JUCE の既定でスクロールになる）で横に動いたら、横の位置を 0 に戻す
+    struct ListViewport final : public juce::Viewport
+    {
+        void visibleAreaChanged (const juce::Rectangle<int>&) override
+        {
+            if (getViewPositionX() != 0)
+                setViewPosition (0, getViewPositionY());
+        }
+    };
+
     std::unique_ptr<GainSection> inputSection, outputSection;
-    std::vector<std::unique_ptr<PluginRow>> rows; // チェーンの並びと同じ順
-    juce::TextButton addButton;
-    int minimumHeight = 0;
+    ListViewport listViewport;
+    bool pendingScrollToEnd = false;      // scrollToEnd が行の更新（syncRows）より先に来たら、更新の最後にスクロールする
+    std::unique_ptr<ListArea> listArea;   // プラグインの行と「＋ プラグインを追加」を載せる（高さは中身に合わせる）
+    std::vector<std::unique_ptr<PluginRow>> rows; // チェーンの並びと同じ順（listArea の子）
+    juce::TextButton addButton;           // listArea の子
     juce::uint32 lastRestingCheckMs = 0, lastLatencyCheckMs = 0;
 
     // 並べ替えのドラッグ

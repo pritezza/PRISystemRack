@@ -230,7 +230,7 @@ MainComponent::MainComponent (RackEngine& engineToUse, juce::PropertiesFile& set
     : engine (engineToUse),
       settings (settingsToUse),
       languageChanged (std::move (onLanguageChanged)),
-      controller (engineToUse.getChain(), {}, [this] { viewport.setViewPosition (0, chainView.getHeight()); }),
+      controller (engineToUse.getChain(), {}, [this] { chainView.scrollToEnd(); }),
       chainView (engineToUse, controller.callbacks())
 {
     menuBar.setModel (this);
@@ -394,9 +394,7 @@ MainComponent::MainComponent (RackEngine& engineToUse, juce::PropertiesFile& set
     addAndMakeVisible (statusLabel);
     addChildComponent (overloadBanner); // 処理が間に合っていないときだけ出す
 
-    viewport.setViewedComponent (&chainView, false);
-    viewport.setScrollBarsShown (true, false);
-    addAndMakeVisible (viewport);
+    addAndMakeVisible (chainView); // 入りきらないときは、ChainView の中でプラグインの行の部分だけがスクロールする
 
     addChildComponent (loadingOverlay); // 読み込み中だけ、いちばん上に出す（updateLoadingOverlay）
 
@@ -1040,7 +1038,7 @@ void MainComponent::paint (juce::Graphics& g)
 
     // 上の欄とラックの境目
     g.setColour (Theme::divider);
-    g.fillRect (0, viewport.getY() - 2, getWidth(), 2);
+    g.fillRect (0, chainView.getY() - 2, getWidth(), 2);
 
     // ステータスバー（背景と上の境目）
     const auto statusBar = getLocalBounds().removeFromBottom (statusBarHeight);
@@ -1134,9 +1132,7 @@ void MainComponent::resized()
     addRackButton.setBounds (rackPlaces.back() + origin);
 
     area.removeFromTop (2);
-    viewport.setBounds (area);
-    chainView.setMinimumHeight (viewport.getHeight());
-    chainView.setSize (viewport.getMaximumVisibleWidth(), chainView.getHeight());
+    chainView.setBounds (area);
 }
 
 //==============================================================================

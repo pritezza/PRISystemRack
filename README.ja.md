@@ -268,6 +268,10 @@ CMake の構成のときに、JUCE に小さな修正を 1 つ自動で当てま
 
 APO の仕組みは [docs/WindowsAPO.ja.md](docs/WindowsAPO.ja.md)、作りの詳細・確かめた結果・確認用のツールは [docs/DEVELOPMENT.ja.md](docs/DEVELOPMENT.ja.md)（開発メモ）を見てください。
 
+## 更新履歴
+
+バージョンごとの変更点は [CHANGELOG.ja.md](CHANGELOG.ja.md) にあります。
+
 ## ライセンス
 
 Copyright (C) 2026 PRITEZZA

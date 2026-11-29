@@ -268,6 +268,10 @@ The installer is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 For how APOs work, see [docs/WindowsAPO.md](docs/WindowsAPO.md). Implementation details, test results, and the test tools are described in [docs/DEVELOPMENT.ja.md](docs/DEVELOPMENT.ja.md) (development notes, in Japanese).
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## License
 
 Copyright (C) 2026 PRITEZZA
